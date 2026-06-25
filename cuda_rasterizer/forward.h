@@ -84,7 +84,10 @@ namespace FORWARD
 		float* accum_depth,
 		float* normal_length,
 		bool require_coord,
-		bool require_depth);
+		bool require_depth,
+		const float* weight_maps = nullptr,
+		float* out_weighted = nullptr,
+		int n_weight_maps = 0);
 
 	//follow code is adopted from GOF for marching tetrahedra https://github.com/autonomousvision/gaussian-opacity-fields
 	// Perform initial steps for each Point prior to integration.

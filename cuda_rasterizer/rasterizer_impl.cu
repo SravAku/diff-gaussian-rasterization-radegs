@@ -282,7 +282,10 @@ int CudaRasterizer::Rasterizer::forward(
 	int* radii,
 	bool require_coord,
 	bool require_depth,
-	bool debug
+	bool debug,
+	const float* weight_maps,
+	float* out_weighted,
+	int n_weight_maps
 	)
 {
 	const float focal_y = height / (2.0f * tan_fovy);
@@ -419,7 +422,10 @@ int CudaRasterizer::Rasterizer::forward(
 		imgState.accum_depth,
 		imgState.normal_length,
 		require_coord,
-		require_depth), debug);
+		require_depth,
+		weight_maps,
+		out_weighted,
+		n_weight_maps), debug);
 
 	return num_rendered;
 }

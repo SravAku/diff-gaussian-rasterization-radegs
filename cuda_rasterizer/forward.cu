@@ -452,7 +452,13 @@ renderCUDA(
 	float* __restrict__ out_mdepth,
 	float* __restrict__ accum_coord,
 	float* __restrict__ accum_depth,
-	float* __restrict__ normal_length
+	float* __restrict__ normal_length,
+	// Optional flow-/map-weighted per-Gaussian accumulation. When out_weighted != nullptr,
+	// for each contributing (pixel, Gaussian) we add alpha*T * weight_maps[c] to
+	// out_weighted[gid, c], giving sum_pixels alpha*T*map_c per Gaussian. nullptr => no-op.
+	const float* __restrict__ weight_maps,
+	float* __restrict__ out_weighted,
+	int n_weight_maps
 	)
 {
 	// Identify current tile and associated min/max pixel range.
@@ -573,6 +579,16 @@ renderCUDA(
 			}
 
 			const float aT = alpha * T;
+
+			// Optional per-Gaussian map-weighted accumulation: sum_pixels alpha*T*map_c.
+			if (out_weighted != nullptr)
+			{
+				const int gid = collected_id[j];
+				for (int wc = 0; wc < n_weight_maps; wc++)
+					atomicAdd(&out_weighted[gid * n_weight_maps + wc],
+					          aT * weight_maps[wc * H * W + pix_id]);
+			}
+
 			// Eq. (3) from 3D Gaussian splatting paper.
 			for (int ch = 0; ch < CHANNELS; ch++)
 				C[ch] += collected_feature[j + BLOCK_SIZE * ch] * aT;
@@ -720,14 +736,18 @@ void FORWARD::render(
 	float* accum_depth,
 	float* normal_length,
 	bool require_coord,
-	bool require_depth)
+	bool require_depth,
+	const float* weight_maps,
+	float* out_weighted,
+	int n_weight_maps)
 {
 #define RENDER_CUDA_CALL(template_coord, template_depth, template_normal) \
 renderCUDA<NUM_CHANNELS, template_coord, template_depth, template_normal> <<<grid, block>>> ( \
 	ranges, point_list, W, H, view_points, means2D, colors, ts, camera_planes, ray_planes, \
 	normals, conic_opacity, focal_x, focal_y, out_alpha, n_contrib, bg_color, out_color, \
 	out_coord, out_mcoord, out_normal, out_depth, out_mdepth, \
-	accum_coord, accum_depth, normal_length)
+	accum_coord, accum_depth, normal_length, \
+	weight_maps, out_weighted, n_weight_maps)
 
 	if (require_coord && require_depth)
 		RENDER_CUDA_CALL(true, true, true);

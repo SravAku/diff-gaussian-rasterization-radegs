@@ -132,6 +132,105 @@ RasterizeGaussiansCUDA(
   return std::make_tuple(rendered, out_color, out_coord, out_mcoord, out_alpha, out_normal, out_depth, out_mdepth, radii, geomBuffer, binningBuffer, imgBuffer);
 }
 
+// Forward-only: per-Gaussian map-weighted accumulation.
+// Returns out_weighted (P, C) where out_weighted[i, c] = sum_pixels alpha_i(p)*T_i(p)*weight_maps[c](p).
+// Weights depend only on geometry+opacity (not color), so a dummy color/background is used.
+std::tuple<torch::Tensor, torch::Tensor>
+RasterizeGaussiansWeightedCUDA(
+	const torch::Tensor& means3D,
+	const torch::Tensor& opacity,
+	const torch::Tensor& scales,
+	const torch::Tensor& rotations,
+	const float scale_modifier,
+	const torch::Tensor& cov3D_precomp,
+	const torch::Tensor& viewmatrix,
+	const torch::Tensor& projmatrix,
+	const float tan_fovx,
+	const float tan_fovy,
+	const float kernel_size,
+	const int image_height,
+	const int image_width,
+	const torch::Tensor& campos,
+	const bool prefiltered,
+	const torch::Tensor& weight_maps,   // (C, H, W)
+	const bool debug)
+{
+  if (means3D.ndimension() != 2 || means3D.size(1) != 3) {
+    AT_ERROR("means3D must have dimensions (num_points, 3)");
+  }
+
+  const int P = means3D.size(0);
+  const int H = image_height;
+  const int W = image_width;
+  const int C = weight_maps.size(0);
+
+  auto float_opts = means3D.options().dtype(torch::kFloat32);
+
+  // The output we care about.
+  torch::Tensor out_weighted = torch::zeros({P, C}, float_opts);
+
+  // Throwaway forward outputs required by Rasterizer::forward (not returned).
+  torch::Tensor out_color  = torch::full({NUM_CHANNELS, H, W}, 0.0, float_opts);
+  torch::Tensor out_depth  = torch::full({1, H, W}, 0.0, float_opts);
+  torch::Tensor out_mdepth = torch::full({1, H, W}, 0.0, float_opts);
+  torch::Tensor out_coord  = torch::full({3, H, W}, 0.0, float_opts);
+  torch::Tensor out_mcoord = torch::full({3, H, W}, 0.0, float_opts);
+  torch::Tensor out_alpha  = torch::full({1, H, W}, 0.0, float_opts);
+  torch::Tensor out_normal = torch::full({3, H, W}, 0.0, float_opts);
+  torch::Tensor radii = torch::full({P}, 0, means3D.options().dtype(torch::kInt32));
+
+  // Dummy color + background (weights are color-independent; out_color is ignored).
+  torch::Tensor bg     = torch::zeros({NUM_CHANNELS}, float_opts);
+  torch::Tensor colors = torch::zeros({P, NUM_CHANNELS}, float_opts);
+  torch::Tensor sh     = torch::empty({0}, float_opts);
+
+  torch::Device device(torch::kCUDA);
+  torch::TensorOptions options(torch::kByte);
+  torch::Tensor geomBuffer = torch::empty({0}, options.device(device));
+  torch::Tensor binningBuffer = torch::empty({0}, options.device(device));
+  torch::Tensor imgBuffer = torch::empty({0}, options.device(device));
+  std::function<char*(size_t)> geomFunc = resizeFunctional(geomBuffer);
+  std::function<char*(size_t)> binningFunc = resizeFunctional(binningBuffer);
+  std::function<char*(size_t)> imgFunc = resizeFunctional(imgBuffer);
+
+  if (P != 0)
+  {
+    CudaRasterizer::Rasterizer::forward(
+      geomFunc, binningFunc, imgFunc,
+      P, 0, 0,                              // degree=0, M=0 -> use colors_precomp
+      bg.contiguous().data<float>(),
+      W, H,
+      means3D.contiguous().data<float>(),
+      sh.contiguous().data_ptr<float>(),
+      colors.contiguous().data<float>(),
+      opacity.contiguous().data<float>(),
+      scales.contiguous().data_ptr<float>(),
+      scale_modifier,
+      rotations.contiguous().data_ptr<float>(),
+      cov3D_precomp.contiguous().data<float>(),
+      viewmatrix.contiguous().data<float>(),
+      projmatrix.contiguous().data<float>(),
+      campos.contiguous().data<float>(),
+      tan_fovx, tan_fovy, kernel_size,
+      prefiltered,
+      out_color.contiguous().data<float>(),
+      out_coord.contiguous().data<float>(),
+      out_mcoord.contiguous().data<float>(),
+      out_depth.contiguous().data<float>(),
+      out_mdepth.contiguous().data<float>(),
+      out_alpha.contiguous().data<float>(),
+      out_normal.contiguous().data<float>(),
+      radii.contiguous().data<int>(),
+      false,                                // require_coord
+      false,                                // require_depth
+      debug,
+      weight_maps.contiguous().data<float>(),
+      out_weighted.contiguous().data<float>(),
+      C);
+  }
+  return std::make_tuple(out_weighted, radii);
+}
+
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor>
  RasterizeGaussiansBackwardCUDA(
  	const torch::Tensor& background,

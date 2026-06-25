@@ -230,12 +230,51 @@ class GaussianRasterizer(nn.Module):
             shs,
             colors_precomp,
             opacities,
-            scales, 
+            scales,
             rotations,
             cov3D_precomp,
-            raster_settings, 
+            raster_settings,
         )
-    
+
+    def render_weighted(self, means3D, opacities, weight_maps, scales=None, rotations=None, cov3D_precomp=None):
+        """Forward-only per-Gaussian map-weighted accumulation (no autograd).
+
+        weight_maps: (C, H, W) per-pixel maps. Returns (out_weighted, radii) where
+        out_weighted is (N, C) with out_weighted[i, c] = sum_pixels alpha_i(p)*T_i(p)*weight_maps[c](p).
+        The weights depend only on geometry+opacity, so no colors/SHs are needed.
+        """
+        raster_settings = self.raster_settings
+
+        if ((scales is None or rotations is None) and cov3D_precomp is None) or ((scales is not None or rotations is not None) and cov3D_precomp is not None):
+            raise Exception('Please provide exactly one of either scale/rotation pair or precomputed 3D covariance!')
+
+        if scales is None:
+            scales = torch.Tensor([])
+        if rotations is None:
+            rotations = torch.Tensor([])
+        if cov3D_precomp is None:
+            cov3D_precomp = torch.Tensor([])
+
+        return _C.rasterize_gaussians_weighted(
+            means3D,
+            opacities,
+            scales,
+            rotations,
+            raster_settings.scale_modifier,
+            cov3D_precomp,
+            raster_settings.viewmatrix,
+            raster_settings.projmatrix,
+            raster_settings.tanfovx,
+            raster_settings.tanfovy,
+            raster_settings.kernel_size,
+            raster_settings.image_height,
+            raster_settings.image_width,
+            raster_settings.campos,
+            raster_settings.prefiltered,
+            weight_maps,
+            raster_settings.debug,
+        )
+
     def integrate(self, points3D, means3D, means2D, opacities, shs = None, colors_precomp = None, scales = None, rotations = None, cov3D_precomp = None, view2gaussian_precomp = None):
         
         raster_settings = self.raster_settings

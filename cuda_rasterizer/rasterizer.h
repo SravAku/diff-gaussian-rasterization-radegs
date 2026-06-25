@@ -59,7 +59,10 @@ namespace CudaRasterizer
 			int* radii = nullptr,
 			bool require_coord = true,
 			bool require_depth = true,
-			bool debug = false
+			bool debug = false,
+			const float* weight_maps = nullptr,
+			float* out_weighted = nullptr,
+			int n_weight_maps = 0
 			);
 
 		static void backward(
